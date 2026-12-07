@@ -32,6 +32,18 @@ import random
 import flwr as fl
 import numpy as np
 import torch
+from bayesian_lora.accounting import PoissonAccountant
+from bayesian_lora.payload import Payload
+from bayesian_lora.postprocess import Split, score_report
+from bayesian_lora.priors import (
+    apply_bias_prior,
+    label_matrix,
+    load_public_prevalence,
+    log_odds_bias,
+    noisy_label_counts,
+    prevalence_from_counts,
+)
+from bayesian_lora.training import BLoRATrainConfig, ivon_hess_init, run_local_round
 from flwr.client import ClientApp, start_client
 from flwr.common import Context, NDArrays, Scalar
 from torch.utils.data import DataLoader
@@ -53,18 +65,6 @@ from ai_client.fl_client import (
     _stratified_split,
     verify_effective_learning_rate,
 )
-from bayesian_lora.accounting import PoissonAccountant
-from bayesian_lora.payload import Payload
-from bayesian_lora.postprocess import Split, score_report
-from bayesian_lora.priors import (
-    apply_bias_prior,
-    label_matrix,
-    load_public_prevalence,
-    log_odds_bias,
-    noisy_label_counts,
-    prevalence_from_counts,
-)
-from bayesian_lora.training import BLoRATrainConfig, ivon_hess_init, run_local_round
 
 log = logging.getLogger(__name__)
 
@@ -80,7 +80,11 @@ _COUNTS_CLIP = float(os.getenv("BLORA_COUNTS_CLIP", "3.0"))
 _POSTPROCESS = os.getenv("BLORA_POSTPROCESS", "0") == "1"
 _IVON_LR = float(os.getenv("BLORA_IVON_LR", "0.2"))
 _IVON_INIT_STD = float(os.getenv("BLORA_IVON_INIT_STD", "1e-3"))
-_IVON_HESS_INIT = float(os.environ["BLORA_IVON_HESS_INIT"]) if os.getenv("BLORA_IVON_HESS_INIT") else None
+_IVON_HESS_INIT = (
+    float(os.environ["BLORA_IVON_HESS_INIT"])
+    if os.getenv("BLORA_IVON_HESS_INIT")
+    else None
+)
 _IVON_ESS = float(os.environ["BLORA_IVON_ESS"]) if os.getenv("BLORA_IVON_ESS") else None
 _IVON_BETA2 = float(os.getenv("BLORA_IVON_BETA2", "0.999"))
 _IVON_WD = float(os.getenv("BLORA_IVON_WD", "1e-4"))
@@ -110,9 +114,13 @@ class BayesianLoRAClient(FHIRFederatedClient):
         if os.getenv("FL_LORA_MODE", "standard").lower() != "standard":
             raise ValueError("bayesian-lora requires FL_LORA_MODE=standard")
         if trainer not in TRAINERS or split not in SPLITS or prior not in PRIORS:
-            raise ValueError(f"invalid config trainer={trainer} split={split} prior={prior}")
+            raise ValueError(
+                f"invalid config trainer={trainer} split={split} prior={prior}"
+            )
         if trainer == "legacy" and split != "legacy":
-            log.warning("legacy trainer with three_way split: E0 is no longer an exact reproduction")
+            log.warning(
+                "legacy trainer with three_way split: E0 is no longer an exact reproduction"
+            )
         self.trainer = trainer
         self.split = split
         self.prior = prior
@@ -132,7 +140,9 @@ class BayesianLoRAClient(FHIRFederatedClient):
             return
         super()._ensure_data()
         if self.split == "three_way" and self._train_examples:
-            train, val = _stratified_split(self._train_examples, train_ratio=0.875, seed=43)
+            train, val = _stratified_split(
+                self._train_examples, train_ratio=0.875, seed=43
+            )
             self._train_examples, self._val_examples = train, val
             log.info(
                 "three_way split: train=%d val=%d test=%d",
@@ -145,10 +155,16 @@ class BayesianLoRAClient(FHIRFederatedClient):
         if not self._releases_counts:
             return np.zeros(num_labels, dtype=np.float32)
         if self._noisy_counts is None:
-            y = label_matrix(self._train_examples or [], self._label_index or {}, num_labels)
+            y = label_matrix(
+                self._train_examples or [], self._label_index or {}, num_labels
+            )
             self._noisy_counts = noisy_label_counts(y, _COUNTS_SIGMA, _COUNTS_CLIP)
             self._counts_released = True
-            log.info("Released DP label counts once (sigma=%.2f, clip=%.2f)", _COUNTS_SIGMA, _COUNTS_CLIP)
+            log.info(
+                "Released DP label counts once (sigma=%.2f, clip=%.2f)",
+                _COUNTS_SIGMA,
+                _COUNTS_CLIP,
+            )
         return self._noisy_counts
 
     def _apply_prior(self, num_labels: int) -> None:
@@ -156,8 +172,12 @@ class BayesianLoRAClient(FHIRFederatedClient):
             return
         if self.prior == "public_json":
             if not _PRIOR_PATH or not os.path.exists(_PRIOR_PATH):
-                raise FileNotFoundError("BLORA_PRIOR=public_json needs BLORA_PRIOR_PATH")
-            prev = load_public_prevalence(_PRIOR_PATH, self._label_index or {}, num_labels)
+                raise FileNotFoundError(
+                    "BLORA_PRIOR=public_json needs BLORA_PRIOR_PATH"
+                )
+            prev = load_public_prevalence(
+                _PRIOR_PATH, self._label_index or {}, num_labels
+            )
         else:
             counts = self._label_counts(num_labels)
             prev = prevalence_from_counts(counts, len(self._train_examples or []))
@@ -177,7 +197,9 @@ class BayesianLoRAClient(FHIRFederatedClient):
         fill = 1.0
         if self.trainer == "ivon":
             cfg = self._train_config(0.0, 1.0)
-            fill = ivon_hess_init(cfg, cfg.ivon_ess or float(max(len(self._train_examples or []), 1)))
+            fill = ivon_hess_init(
+                cfg, cfg.ivon_ess or float(max(len(self._train_examples or []), 1))
+            )
         payload = Payload.from_means(means, precision_fill=fill)
         payload.label_counts = self._label_counts(num_labels)
         return payload.to_ndarrays()
@@ -240,9 +262,13 @@ class BayesianLoRAClient(FHIRFederatedClient):
             self._model,
             dataset,
             cfg,
-            global_precisions=global_payload.precisions if cfg.optimizer == "ivon" else None,
+            global_precisions=(
+                global_payload.precisions if cfg.optimizer == "ivon" else None
+            ),
         )
-        payload = Payload(result.means, result.precisions, self._label_counts(self._model.num_labels))
+        payload = Payload(
+            result.means, result.precisions, self._label_counts(self._model.num_labels)
+        )
         return payload, result.num_examples, result.metrics
 
     def fit(
@@ -271,10 +297,14 @@ class BayesianLoRAClient(FHIRFederatedClient):
                     global_payload.means, proximal_mu, learning_rate, num_epochs
                 )
             else:
-                payload, n, metrics = self._fit_blora(global_payload, proximal_mu, lr_scale)
+                payload, n, metrics = self._fit_blora(
+                    global_payload, proximal_mu, lr_scale
+                )
             self._unload_model()
 
-        metrics = {k: float(v) for k, v in metrics.items() if isinstance(v, (int, float))}
+        metrics = {
+            k: float(v) for k, v in metrics.items() if isinstance(v, (int, float))
+        }
         metrics.update(self._epsilon_metrics(metrics))
         metrics["server_round"] = float(server_round)
         metrics["partition_id"] = float(self.partition_id)
@@ -298,8 +328,13 @@ class BayesianLoRAClient(FHIRFederatedClient):
         if self.trainer == "legacy":
             self._dp_total_steps += steps
             q = float(metrics.get("dp_sample_rate", 1.0))
-            eps = _compute_cumulative_epsilon(_NOISE_MULTIPLIER, q, self._dp_total_steps, _TARGET_DELTA)
-            return {"epsilon_cumulative": round(eps, 4), "dp_total_steps": float(self._dp_total_steps)}
+            eps = _compute_cumulative_epsilon(
+                _NOISE_MULTIPLIER, q, self._dp_total_steps, _TARGET_DELTA
+            )
+            return {
+                "epsilon_cumulative": round(eps, 4),
+                "dp_total_steps": float(self._dp_total_steps),
+            }
         if self._accountant is None:
             self._accountant = PoissonAccountant(
                 noise_multiplier=_NOISE_MULTIPLIER,
@@ -377,7 +412,12 @@ class BayesianLoRAClient(FHIRFederatedClient):
         report["partition_id"] = float(self.partition_id)
         if "micro_f1" not in report:
             report["micro_f1"] = report["legacy_micro_f1"]
-        log.info("evaluate round %d | silo=%d | %s", server_round, self.partition_id, json.dumps(report))
+        log.info(
+            "evaluate round %d | silo=%d | %s",
+            server_round,
+            self.partition_id,
+            json.dumps(report),
+        )
         return float(loss), len(self._eval_examples), report
 
 
@@ -401,7 +441,8 @@ def main() -> None:
     np.random.seed(_FL_SEED)
     random.seed(_FL_SEED)
     log.info(
-        "=== bayesian-lora client | partition=%d | trainer=%s | split=%s | B=%d | prior=%s | head_agg=%s | pp=%s | seed=%d ===",
+        "=== bayesian-lora client | partition=%d | trainer=%s | split=%s | B=%d | "
+        "prior=%s | head_agg=%s | pp=%s | seed=%d ===",
         _PARTITION_ID,
         _TRAINER,
         _SPLIT,

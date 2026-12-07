@@ -3,8 +3,6 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import torch
-
-from ai_client.model_setup_bert import get_bert_parameters
 from bayesian_lora.payload import Payload
 from bayesian_lora.priors import (
     apply_bias_prior,
@@ -14,6 +12,8 @@ from bayesian_lora.priors import (
 )
 from bayesian_lora.training import BLoRATrainConfig, run_local_round, wire_parameters
 from tests.conftest import NUM_LABELS
+
+from ai_client.model_setup_bert import get_bert_parameters
 
 
 def test_wire_order_matches_get_bert_parameters(tiny_model):
@@ -35,9 +35,18 @@ def test_frozen_lora_a_rejected(tiny_model):
 @pytest.mark.parametrize("optimizer", ["adamw", "ivon"])
 def test_round_produces_valid_payload(tiny_model, tiny_dataset, optimizer):
     before = [a.copy() for a in get_bert_parameters(tiny_model)]
-    cfg = BLoRATrainConfig(optimizer=optimizer, batch_size=8, noise_multiplier=1.0, ivon_lr=0.01)
-    result = run_local_round(tiny_model, tiny_dataset, cfg, sampling_generator=torch.Generator().manual_seed(0))
-    payload = Payload(result.means, result.precisions, np.zeros(NUM_LABELS, dtype=np.float32))
+    cfg = BLoRATrainConfig(
+        optimizer=optimizer, batch_size=8, noise_multiplier=1.0, ivon_lr=0.01
+    )
+    result = run_local_round(
+        tiny_model,
+        tiny_dataset,
+        cfg,
+        sampling_generator=torch.Generator().manual_seed(0),
+    )
+    payload = Payload(
+        result.means, result.precisions, np.zeros(NUM_LABELS, dtype=np.float32)
+    )
     assert payload.n_lora == 8
     assert result.steps == 4 and result.sample_rate == pytest.approx(8 / 32)
     assert result.metrics["dp_noise_draws"] == 4
@@ -46,14 +55,22 @@ def test_round_produces_valid_payload(tiny_model, tiny_dataset, optimizer):
     assert np.all(np.isfinite(h)) and np.all(h > 0)
     if optimizer == "adamw":
         assert np.all(h == 1.0)
-    for k in ("train_loss", "clip_fraction", "mean_logical_batch", "h_mean", "tau_class_cv"):
+    for k in (
+        "train_loss",
+        "clip_fraction",
+        "mean_logical_batch",
+        "h_mean",
+        "tau_class_cv",
+    ):
         assert np.isfinite(result.metrics[k])
 
 
 def test_ivon_hessian_warm_start(tiny_model, tiny_dataset):
     params = [p for _, p in wire_parameters(tiny_model)]
     global_h = [np.full(p.shape, 0.123, dtype=np.float32) for p in params]
-    cfg = BLoRATrainConfig(optimizer="ivon", batch_size=16, noise_multiplier=1.0, ivon_beta2=1.0)
+    cfg = BLoRATrainConfig(
+        optimizer="ivon", batch_size=16, noise_multiplier=1.0, ivon_beta2=1.0
+    )
     result = run_local_round(tiny_model, tiny_dataset, cfg, global_precisions=global_h)
     for got, ref in zip(result.precisions, global_h):
         np.testing.assert_allclose(got, ref, rtol=1e-6)
@@ -70,9 +87,16 @@ class TestPriors:
     def test_noisy_counts_clip_and_noise(self):
         y = np.zeros((100, 4), dtype=np.float32)
         y[:, :4] = 1.0
-        counts = noisy_label_counts(y, sigma=1e-9, clip=1.0, generator=np.random.default_rng(0))
+        counts = noisy_label_counts(
+            y, sigma=1e-9, clip=1.0, generator=np.random.default_rng(0)
+        )
         np.testing.assert_allclose(counts, 100 * 0.5, rtol=1e-6)
-        noisy = np.stack([noisy_label_counts(y, 2.0, 1.0, np.random.default_rng(i)) for i in range(2000)])
+        noisy = np.stack(
+            [
+                noisy_label_counts(y, 2.0, 1.0, np.random.default_rng(i))
+                for i in range(2000)
+            ]
+        )
         assert noisy.std(axis=0).mean() == pytest.approx(2.0, rel=0.05)
 
     def test_log_odds_bias(self, tiny_model):

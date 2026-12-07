@@ -2,9 +2,6 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from opacus.accountants.analysis.rdp import compute_rdp
-
-from ai_client.fl_client import _compute_cumulative_epsilon
 from bayesian_lora.accounting import (
     ALPHAS,
     HERALD_SILOS,
@@ -20,6 +17,9 @@ from bayesian_lora.accounting import (
     silo_mean_poisson_epsilon,
     steps_per_round,
 )
+from opacus.accountants.analysis.rdp import compute_rdp
+
+from ai_client.fl_client import _compute_cumulative_epsilon
 
 # silo-mean cumulative epsilon of the legacy sigma=0.4508 baseline (20 rounds, delta=1e-5)
 LEGACY_E0_EPSILON = 412.22
@@ -30,13 +30,18 @@ class TestLegacyE0:
         assert legacy_epsilon() == pytest.approx(LEGACY_E0_EPSILON, rel=1e-4)
 
     def test_is_silo_mean_of_base_client_accountant(self):
-        per_silo = [_compute_cumulative_epsilon(0.4508, k / n, k * 20, 1e-5) for k, n in HERALD_SILOS]
+        per_silo = [
+            _compute_cumulative_epsilon(0.4508, k / n, k * 20, 1e-5)
+            for k, n in HERALD_SILOS
+        ]
         assert legacy_epsilon() == pytest.approx(float(np.mean(per_silo)), rel=1e-12)
 
     def test_single_rate_approximation_is_410_9(self):
         eps = _compute_cumulative_epsilon(0.4508, 0.1, 150 * 20, 1e-5)
         assert eps == pytest.approx(410.92, abs=0.01)
-        assert epsilon_from_rdp(poisson_rdp(0.1, 0.4508, 3000), 1e-5) == pytest.approx(eps, rel=1e-12)
+        assert epsilon_from_rdp(poisson_rdp(0.1, 0.4508, 3000), 1e-5) == pytest.approx(
+            eps, rel=1e-12
+        )
 
 
 class TestPoissonDPSGD:
@@ -51,7 +56,9 @@ class TestPoissonDPSGD:
 
     def test_rdp_curve_is_opacus_compute_rdp(self):
         got = poisson_rdp(0.05, 1.3, 400)
-        ref = np.asarray(compute_rdp(q=0.05, noise_multiplier=1.3, steps=400, orders=ALPHAS))
+        ref = np.asarray(
+            compute_rdp(q=0.05, noise_multiplier=1.3, steps=400, orders=ALPHAS)
+        )
         assert np.array_equal(got, ref)
 
     @pytest.mark.parametrize(("sigma", "expected"), [(1.0, 6.70), (2.0, 2.22)])
@@ -77,7 +84,9 @@ class TestCountsChannel:
     def test_composes_additively(self):
         n, b, s, r, sc = 1356, 64, 2.0, 20, 10.0
         q, t = sample_rate(n, b), steps_per_round(n, b, 1.0)
-        expected = epsilon_from_rdp(poisson_rdp(q, s, t * r) + np.asarray(ALPHAS) / (2 * sc**2), 1e-5)
+        expected = epsilon_from_rdp(
+            poisson_rdp(q, s, t * r) + np.asarray(ALPHAS) / (2 * sc**2), 1e-5
+        )
         got = poisson_epsilon(n, b, s, r, sigma_counts=sc)
         assert got == pytest.approx(expected, rel=1e-12)
         assert got > poisson_epsilon(n, b, s, r)
@@ -89,11 +98,15 @@ class TestCalibration:
     def test_hits_target(self, target, batch):
         sizes = nominal_three_way_sizes()
         sigma = calibrate_sigma(target, sizes, batch, 20)
-        assert silo_mean_poisson_epsilon(sizes, batch, sigma, 20) == pytest.approx(target, rel=1e-4)
+        assert silo_mean_poisson_epsilon(sizes, batch, sigma, 20) == pytest.approx(
+            target, rel=1e-4
+        )
 
     def test_counts_channel_requires_more_sgd_noise(self):
         sizes = nominal_three_way_sizes()
-        assert calibrate_sigma(2.4214, sizes, 64, 20, sigma_counts=10.0) > calibrate_sigma(2.4214, sizes, 64, 20)
+        assert calibrate_sigma(
+            2.4214, sizes, 64, 20, sigma_counts=10.0
+        ) > calibrate_sigma(2.4214, sizes, 64, 20)
 
     def test_unreachable_target_raises(self):
         with pytest.raises(ValueError):
@@ -106,14 +119,18 @@ class TestPoissonAccountant:
         acc = PoissonAccountant(noise_multiplier=s, sample_rate=sample_rate(n, b))
         for _ in range(20):
             acc.step(steps_per_round(n, b, 1.0))
-        assert acc.get_epsilon() == pytest.approx(poisson_epsilon(n, b, s, 20), rel=1e-12)
+        assert acc.get_epsilon() == pytest.approx(
+            poisson_epsilon(n, b, s, 20), rel=1e-12
+        )
 
     def test_counts_release_included(self):
         n, b, s = 1356, 64, 1.5
         acc = PoissonAccountant(noise_multiplier=s, sample_rate=sample_rate(n, b))
         acc.step(steps_per_round(n, b, 1.0) * 20)
         acc.record_counts_release(10.0)
-        assert acc.get_epsilon() == pytest.approx(poisson_epsilon(n, b, s, 20, sigma_counts=10.0), rel=1e-12)
+        assert acc.get_epsilon() == pytest.approx(
+            poisson_epsilon(n, b, s, 20, sigma_counts=10.0), rel=1e-12
+        )
 
     def test_zero_noise_is_infinite(self):
         acc = PoissonAccountant(noise_multiplier=0.0, sample_rate=0.05)

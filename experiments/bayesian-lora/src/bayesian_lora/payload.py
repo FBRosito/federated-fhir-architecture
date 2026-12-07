@@ -24,7 +24,9 @@ class Payload:
 
     def __post_init__(self) -> None:
         if len(self.means) < N_HEAD_TENSORS:
-            raise ValueError(f"need at least {N_HEAD_TENSORS} tensors, got {len(self.means)}")
+            raise ValueError(
+                f"need at least {N_HEAD_TENSORS} tensors, got {len(self.means)}"
+            )
         if len(self.means) != len(self.precisions):
             raise ValueError(
                 f"{len(self.means)} means vs {len(self.precisions)} precisions"
@@ -68,6 +70,8 @@ class Payload:
     ) -> Payload:
         return cls(
             means=list(means),
-            precisions=[np.full_like(m, precision_fill, dtype=np.float32) for m in means],
+            precisions=[
+                np.full_like(m, precision_fill, dtype=np.float32) for m in means
+            ],
             label_counts=np.zeros(means[-1].shape[0], dtype=np.float32),
         )

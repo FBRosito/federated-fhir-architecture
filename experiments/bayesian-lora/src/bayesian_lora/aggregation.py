@@ -17,12 +17,18 @@ import logging
 from collections.abc import Sequence
 
 import numpy as np
-from flwr.common import FitRes, Parameters, Scalar, ndarrays_to_parameters, parameters_to_ndarrays
+from bayesian_lora.payload import Payload
+from bayesian_lora.training import class_precision
+from flwr.common import (
+    FitRes,
+    Parameters,
+    Scalar,
+    ndarrays_to_parameters,
+    parameters_to_ndarrays,
+)
 from flwr.server.client_proxy import ClientProxy
 from flwr.server.strategy import FedProx
 
-from bayesian_lora.payload import Payload
-from bayesian_lora.training import class_precision
 from fl_server.server import NaNSafeMixin
 
 log = logging.getLogger(__name__)
@@ -36,7 +42,12 @@ def _weighted_mean(
     tensors: Sequence[np.ndarray], weights: Sequence[np.ndarray], fallback: np.ndarray
 ) -> np.ndarray:
     stacked = np.stack([t.astype(np.float64) for t in tensors])
-    w = np.stack([np.broadcast_to(np.asarray(x, dtype=np.float64), stacked.shape[1:]) for x in weights])
+    w = np.stack(
+        [
+            np.broadcast_to(np.asarray(x, dtype=np.float64), stacked.shape[1:])
+            for x in weights
+        ]
+    )
     w = np.where(np.isfinite(w) & (w > 0), w, 0.0)
     total = w.sum(axis=0)
     ok = total > MIN_TOTAL_WEIGHT
@@ -71,7 +82,8 @@ def merge_payloads(
 
     def fedavg(i: int, field: str) -> np.ndarray:
         return sum(
-            w * getattr(p, field)[i].astype(np.float64) for w, p in zip(fedavg_w, payloads)
+            w * getattr(p, field)[i].astype(np.float64)
+            for w, p in zip(fedavg_w, payloads)
         ).astype(ref.means[i].dtype)
 
     n_params = len(ref.means)
@@ -90,13 +102,17 @@ def merge_payloads(
                 means.append(fallback)
                 continue
             if head_mode == "class_precision":
-                per_class = [nk * class_precision(p.precisions, prior) for nk, p in zip(n, payloads)]
+                per_class = [
+                    nk * class_precision(p.precisions, prior)
+                    for nk, p in zip(n, payloads)
+                ]
             else:
-                per_class = [np.maximum(p.label_counts.astype(np.float64), counts_floor) for p in payloads]
+                per_class = [
+                    np.maximum(p.label_counts.astype(np.float64), counts_floor)
+                    for p in payloads
+                ]
             shape = ref.means[i].shape
-            weights = [
-                pc.reshape((-1,) + (1,) * (len(shape) - 1)) for pc in per_class
-            ]
+            weights = [pc.reshape((-1,) + (1,) * (len(shape) - 1)) for pc in per_class]
         means.append(_weighted_mean([p.means[i] for p in payloads], weights, fallback))
 
     precisions = [fedavg(i, "precisions") for i in range(n_params)]
@@ -123,7 +139,10 @@ class _PrecisionAggregation:
             return None, {}
         if not self.accept_failures and failures:
             return None, {}
-        payloads = [Payload.from_ndarrays(parameters_to_ndarrays(r.parameters)) for _, r in results]
+        payloads = [
+            Payload.from_ndarrays(parameters_to_ndarrays(r.parameters))
+            for _, r in results
+        ]
         merged = merge_payloads(
             payloads,
             [r.num_examples for _, r in results],

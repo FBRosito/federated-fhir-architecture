@@ -45,7 +45,9 @@ def prevalence_from_counts(counts: np.ndarray, n: int) -> np.ndarray:
     return np.clip((np.maximum(counts, 0.0) + 0.5) / (n + 1.0), 1e-4, 1 - 1e-4)
 
 
-def load_public_prevalence(path: str | Path, label_index: dict[str, int], num_labels: int) -> np.ndarray:
+def load_public_prevalence(
+    path: str | Path, label_index: dict[str, int], num_labels: int
+) -> np.ndarray:
     with open(path) as f:
         table = json.load(f)
     prev = table.get("prevalence", table)
@@ -65,5 +67,7 @@ def apply_bias_prior(model: torch.nn.Module, bias: np.ndarray) -> None:
     with torch.no_grad():
         target = model.classifier.bias
         if target.shape != bias.shape:
-            raise ValueError(f"bias shape {bias.shape} != classifier.bias {tuple(target.shape)}")
+            raise ValueError(
+                f"bias shape {bias.shape} != classifier.bias {tuple(target.shape)}"
+            )
         target.copy_(torch.as_tensor(bias, dtype=target.dtype, device=target.device))

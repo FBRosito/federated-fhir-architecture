@@ -19,9 +19,9 @@ import logging
 import os
 from pathlib import Path
 
+from bayesian_lora.aggregation import PrecisionWeightedFedProx
 from flwr.server import ServerConfig, start_server
 
-from bayesian_lora.aggregation import PrecisionWeightedFedProx
 from fl_server.server import (
     FRACTION_EVAL,
     FRACTION_FIT,
@@ -55,11 +55,15 @@ def _numeric(metrics: dict) -> dict:
 
 def buffer_fit_metrics(metrics: list[tuple[int, dict]]) -> dict:
     for _n, m in metrics:
-        _fit_buffer[(int(m.get("server_round", 0)), int(m.get("partition_id", -1)))] = dict(m)
+        _fit_buffer[(int(m.get("server_round", 0)), int(m.get("partition_id", -1)))] = (
+            dict(m)
+        )
     return aggregate_fit_metrics([(n, _numeric(m)) for n, m in metrics])
 
 
-def flush_eval_metrics(metrics: list[tuple[int, dict]], logs_dir: Path | None = None) -> dict:
+def flush_eval_metrics(
+    metrics: list[tuple[int, dict]], logs_dir: Path | None = None
+) -> dict:
     root = (logs_dir or _LOGS_DIR) / _EXPERIMENT_TAG
     for _n, m in metrics:
         server_round = int(m.get("server_round", 0))

@@ -1,9 +1,8 @@
 from __future__ import annotations
 
+import bayesian_lora.postprocess as pp
 import numpy as np
 import pytest
-
-import bayesian_lora.postprocess as pp
 from bayesian_lora.postprocess import (
     ClinicalPostProcessor,
     LeakageError,
@@ -57,7 +56,13 @@ class TestNoTestLeakage:
         report = score_report(test, val=val, label_index=TOY_INDEX, postprocess=True)
         assert seen_threshold and seen_per_class
         assert all(y is val.y_true for y in seen_threshold + seen_per_class)
-        assert {"micro_f1", "macro_f1", "threshold", "pp_micro_f1", "legacy_micro_f1"} <= report.keys()
+        assert {
+            "micro_f1",
+            "macro_f1",
+            "threshold",
+            "pp_micro_f1",
+            "legacy_micro_f1",
+        } <= report.keys()
 
     def test_score_report_requires_test_split(self):
         with pytest.raises(ValueError):
@@ -79,7 +84,16 @@ class TestSiblingRules:
         assert cats == ["A41", "F10", "I13", "I25", "I48", "I50", "L03", "R07"]
 
     def test_exclusive_pairs_learned_from_cooccurrence(self):
-        y = np.array([[1, 0, 1, 1], [0, 1, 1, 1], [1, 0, 0, 1], [0, 1, 1, 0], [1, 0, 1, 1], [0, 1, 0, 1]])
+        y = np.array(
+            [
+                [1, 0, 1, 1],
+                [0, 1, 1, 1],
+                [1, 0, 0, 1],
+                [0, 1, 1, 0],
+                [1, 0, 1, 1],
+                [0, 1, 0, 1],
+            ]
+        )
         pairs = exclusive_pairs(y, [[0, 1], [2, 3]], max_rate=0.01, min_support=3)
         assert pairs == [(0, 1)]
 
@@ -119,7 +133,9 @@ class TestPerClassThresholds:
 
     def test_postprocessor_not_worse_than_global_on_val(self):
         val = _synthetic(600, 3, "val")
-        proc = ClinicalPostProcessor(shrinkage=0.0, smoothing_grid=(0.0,)).fit(val, TOY_INDEX)
+        proc = ClinicalPostProcessor(shrinkage=0.0, smoothing_grid=(0.0,)).fit(
+            val, TOY_INDEX
+        )
         from sklearn.metrics import f1_score
 
         t = tune_global_threshold(val)

@@ -13,6 +13,9 @@ import time
 
 import numpy as np
 import torch
+from bayesian_lora.aggregation import merge_payloads
+from bayesian_lora.payload import Payload
+from bayesian_lora.training import BLoRATrainConfig, run_local_round
 
 from ai_client.model_setup_bert import (
     ICD10MultiLabelDataset,
@@ -20,11 +23,11 @@ from ai_client.model_setup_bert import (
     load_bert_model,
     set_bert_parameters,
 )
-from bayesian_lora.aggregation import merge_payloads
-from bayesian_lora.payload import Payload
-from bayesian_lora.training import BLoRATrainConfig, run_local_round
 
-WORDS = "patient admitted with sepsis chest pain atrial fibrillation heart failure acute kidney injury pneumonia hypertension diabetes alcohol withdrawal syncope".split()
+WORDS = (
+    "patient admitted with sepsis chest pain atrial fibrillation heart failure acute "
+    "kidney injury pneumonia hypertension diabetes alcohol withdrawal syncope"
+).split()
 
 
 def synthetic(tokenizer, n: int, num_labels: int, seed: int) -> ICD10MultiLabelDataset:
@@ -66,18 +69,27 @@ def main() -> None:
             f"[{optimizer}] steps={res.steps} samples={samples:.0f} time={dt:.1f}s "
             f"({dt / max(samples, 1):.3f}s/sample) peak={peak:.0f}MiB loss={res.metrics['train_loss']:.4f} "
             f"clip_frac={res.metrics['clip_fraction']:.2f} pre_clip_norm={res.metrics['mean_pre_clip_norm']:.3f} "
-            f"h_mean={res.metrics['h_mean']:.3e} h_std={res.metrics['h_std']:.3e} tau_cv={res.metrics['tau_class_cv']:.3e}"
+            f"h_mean={res.metrics['h_mean']:.3e} h_std={res.metrics['h_std']:.3e} "
+            f"tau_cv={res.metrics['tau_class_cv']:.3e}"
         )
-        payloads.append(Payload(res.means, res.precisions, np.zeros(50, dtype=np.float32)))
+        payloads.append(
+            Payload(res.means, res.precisions, np.zeros(50, dtype=np.float32))
+        )
         del model
         torch.cuda.empty_cache()
 
-    merged = merge_payloads(payloads, [args.n, args.n], "coord_precision", "class_precision", prior=1e-4)
+    merged = merge_payloads(
+        payloads, [args.n, args.n], "coord_precision", "class_precision", prior=1e-4
+    )
     model, _ = load_bert_model(num_labels=50)
     set_bert_parameters(model, merged.means)
-    assert all(np.allclose(a, b) for a, b in zip(get_bert_parameters(model), merged.means))
+    assert all(
+        np.allclose(a, b) for a, b in zip(get_bert_parameters(model), merged.means)
+    )
     assert all(np.all(np.isfinite(m)) for m in merged.means)
-    print(f"merge OK: {len(merged.to_ndarrays())} arrays on the wire (P={len(merged.means)})")
+    print(
+        f"merge OK: {len(merged.to_ndarrays())} arrays on the wire (P={len(merged.means)})"
+    )
 
 
 if __name__ == "__main__":

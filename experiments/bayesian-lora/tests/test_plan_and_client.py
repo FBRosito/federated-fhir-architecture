@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import pytest
-
 import bayesian_lora.client as client_mod
-from ai_client.fl_client import FHIRFederatedClient
+import pytest
 from bayesian_lora.accounting import poisson_epsilon
 from bayesian_lora.client import BayesianLoRAClient
 from bayesian_lora.plan import resolve
+
+from ai_client.fl_client import FHIRFederatedClient
 
 
 class TestPlan:
@@ -22,7 +22,9 @@ class TestPlan:
     @pytest.mark.parametrize("regime", ["legacy_parity", "eps6.7", "eps2.42"])
     def test_calibrated_stages_hit_target(self, stage, regime):
         env = resolve(stage, regime, 0)
-        assert float(env["BLORA_EXPECTED_EPSILON"]) == pytest.approx(float(env["BLORA_TARGET_EPSILON"]), rel=1e-3)
+        assert float(env["BLORA_EXPECTED_EPSILON"]) == pytest.approx(
+            float(env["BLORA_TARGET_EPSILON"]), rel=1e-3
+        )
         assert env["BLORA_EXPERIMENT_TAG"] == f"{stage}_{regime}_seed0"
 
     def test_counts_stage_needs_more_noise(self):
@@ -87,7 +89,9 @@ class TestClientSplitAndAccounting:
         c = _bare_client(trainer="ivon", _counts_released=True)
         n, b = 1356, 64
         for _ in range(20):
-            out = c._epsilon_metrics({"dp_steps_this_round": 21.0, "dp_sample_rate": b / n})
+            out = c._epsilon_metrics(
+                {"dp_steps_this_round": 21.0, "dp_sample_rate": b / n}
+            )
         assert out["epsilon_cumulative"] == pytest.approx(
             poisson_epsilon(n, b, 2.0, 20, sigma_counts=10.0), abs=1e-4
         )

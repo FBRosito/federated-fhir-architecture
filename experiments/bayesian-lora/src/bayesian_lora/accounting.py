@@ -60,7 +60,9 @@ def poisson_rdp(
 ) -> np.ndarray:
     if steps <= 0:
         return np.zeros(len(alphas))
-    return np.asarray(compute_rdp(q=q, noise_multiplier=sigma, steps=steps, orders=alphas))
+    return np.asarray(
+        compute_rdp(q=q, noise_multiplier=sigma, steps=steps, orders=alphas)
+    )
 
 
 def gaussian_release_rdp(
@@ -109,7 +111,9 @@ def silo_mean_poisson_epsilon(
     sigma_counts: float | None = None,
 ) -> float:
     eps = [
-        poisson_epsilon(n, batch_size, sigma, rounds, epochs_per_round, delta, sigma_counts)
+        poisson_epsilon(
+            n, batch_size, sigma, rounds, epochs_per_round, delta, sigma_counts
+        )
         for n in silo_sizes
     ]
     return float(np.mean(eps))

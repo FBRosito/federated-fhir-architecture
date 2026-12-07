@@ -33,7 +33,9 @@ class Split:
 
     def __post_init__(self) -> None:
         if self.y_true.shape != self.y_score.shape:
-            raise ValueError(f"{self.name}: y_true {self.y_true.shape} vs y_score {self.y_score.shape}")
+            raise ValueError(
+                f"{self.name}: y_true {self.y_true.shape} vs y_score {self.y_score.shape}"
+            )
 
 
 def require_tuning_split(split: Split) -> None:
@@ -46,7 +48,9 @@ def tune_global_threshold(split: Split) -> float:
     return float(find_optimal_threshold(split.y_true, split.y_score))
 
 
-def sibling_groups(label_index: dict[str, int], num_labels: int | None = None) -> list[list[int]]:
+def sibling_groups(
+    label_index: dict[str, int], num_labels: int | None = None
+) -> list[list[int]]:
     by_cat: dict[str, list[int]] = defaultdict(list)
     for code, idx in label_index.items():
         if num_labels is None or idx < num_labels:
@@ -77,7 +81,9 @@ def per_class_thresholds(
     return out
 
 
-def smooth_siblings(scores: np.ndarray, groups: list[list[int]], lam: float) -> np.ndarray:
+def smooth_siblings(
+    scores: np.ndarray, groups: list[list[int]], lam: float
+) -> np.ndarray:
     if lam == 0.0 or not groups:
         return scores
     out = scores.copy()
@@ -134,7 +140,10 @@ class ClinicalPostProcessor:
         n_labels = split.y_true.shape[1]
         self.groups = sibling_groups(label_index, n_labels)
         self.exclusions = exclusive_pairs(
-            split.y_true, self.groups, self.exclusion_max_rate, self.exclusion_min_support
+            split.y_true,
+            self.groups,
+            self.exclusion_max_rate,
+            self.exclusion_min_support,
         )
         best = (-1.0, 0.0, None, 0.5)
         for lam in self.smoothing_grid:
@@ -179,8 +188,12 @@ def score_report(
             raise ValueError("postprocess=True requires label_index")
         pp = ClinicalPostProcessor().fit(val, label_index)
         y_pred = pp.predict(test.y_score)
-        report["pp_micro_f1"] = float(f1_score(test.y_true, y_pred, average="micro", zero_division=0))
-        report["pp_macro_f1"] = float(f1_score(test.y_true, y_pred, average="macro", zero_division=0))
+        report["pp_micro_f1"] = float(
+            f1_score(test.y_true, y_pred, average="micro", zero_division=0)
+        )
+        report["pp_macro_f1"] = float(
+            f1_score(test.y_true, y_pred, average="macro", zero_division=0)
+        )
         report["pp_smoothing"] = pp.smoothing
         report["pp_n_exclusions"] = float(len(pp.exclusions))
         report["pp_threshold_mean"] = float(np.mean(pp.thresholds))

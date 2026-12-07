@@ -18,13 +18,12 @@ from typing import Any
 
 import numpy as np
 import torch
-from peft import get_peft_model_state_dict
-from torch.optim import AdamW
-from torch.optim.lr_scheduler import CosineAnnealingLR
-
 from bayesian_lora.accounting import sample_rate as _sample_rate
 from bayesian_lora.accounting import steps_per_round
 from bayesian_lora.dp_batch import DPBatchPrivatizer, poisson_sample_indices
+from peft import get_peft_model_state_dict
+from torch.optim import AdamW
+from torch.optim.lr_scheduler import CosineAnnealingLR
 
 log = logging.getLogger(__name__)
 
@@ -86,10 +85,20 @@ def wire_parameters(model: torch.nn.Module) -> list[tuple[str, torch.nn.Paramete
     return wire
 
 
-def _split_flat(flat: torch.Tensor, params: list[torch.nn.Parameter]) -> list[np.ndarray]:
+def _split_flat(
+    flat: torch.Tensor, params: list[torch.nn.Parameter]
+) -> list[np.ndarray]:
     out, offset = [], 0
     for p in params:
-        out.append(flat[offset : offset + p.numel()].view(p.shape).detach().float().cpu().numpy().copy())
+        out.append(
+            flat[offset : offset + p.numel()]
+            .view(p.shape)
+            .detach()
+            .float()
+            .cpu()
+            .numpy()
+            .copy()
+        )
         offset += p.numel()
     return out
 
@@ -118,9 +127,15 @@ def _build_optimizer(cfg: BLoRATrainConfig, params, n: int, global_precisions):
         )
         if global_precisions is not None:
             flat = torch.cat(
-                [torch.as_tensor(h, dtype=torch.float32).flatten() for h in global_precisions]
+                [
+                    torch.as_tensor(h, dtype=torch.float32).flatten()
+                    for h in global_precisions
+                ]
             ).to(params[0].device)
-            if flat.numel() == opt.param_groups[0]["hess"].numel() and torch.isfinite(flat).all():
+            if (
+                flat.numel() == opt.param_groups[0]["hess"].numel()
+                and torch.isfinite(flat).all()
+            ):
                 opt.param_groups[0]["hess"].copy_(flat.clamp_min(1e-12))
         return opt
     if cfg.optimizer == "adamw":
@@ -152,9 +167,7 @@ def run_local_round(
     expected_b = q * n
     steps = steps_per_round(n, cfg.batch_size, cfg.epochs_per_round)
 
-    refs = (
-        [p.detach().float().clone() for p in params] if cfg.proximal_mu > 0 else None
-    )
+    refs = [p.detach().float().clone() for p in params] if cfg.proximal_mu > 0 else None
     privatizer = DPBatchPrivatizer(
         params, cfg.max_grad_norm, cfg.noise_multiplier, expected_b, noise_generator
     )
@@ -209,7 +222,9 @@ def run_local_round(
     else:
         precisions = [np.ones_like(m, dtype=np.float32) for m in means]
 
-    norms = np.asarray(privatizer.sample_norms) if privatizer.sample_norms else np.zeros(1)
+    norms = (
+        np.asarray(privatizer.sample_norms) if privatizer.sample_norms else np.zeros(1)
+    )
     h_all = np.concatenate([h.ravel() for h in precisions])
     tau = class_precision(precisions, cfg.ivon_weight_decay if is_ivon else 0.0)
     metrics = {
