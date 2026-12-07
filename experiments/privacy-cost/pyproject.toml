@@ -1,0 +1,29 @@
+[project]
+name = "privacy-cost"
+version = "0.1.0"
+description = "Privacy-cost accounting and budget equalization operator E for comparing DP methods at equal epsilon (HERALD)"
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "ai-client",
+    "adaptive-clipping",
+    "opacus>=1.5.4,<2.0.0",
+]
+
+[tool.uv.sources]
+ai-client = { path = "../../ai_client", editable = true }
+adaptive-clipping = { path = "../adaptive-clipping", editable = true }
+
+[[tool.uv.index]]
+name = "pytorch-cu124"
+url = "https://download.pytorch.org/whl/cu124"
+explicit = true
+
+[build-system]
+requires = ["uv_build>=0.11.2,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]
