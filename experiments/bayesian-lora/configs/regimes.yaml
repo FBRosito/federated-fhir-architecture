@@ -1,0 +1,7 @@
+# Epsilon targets for E1-E5 (Poisson accounting, mean over the 5 nominal silos,
+# delta=1e-5). "legacy_parity" = E0's epsilon under the legacy accounting
+# (computed by accounting.legacy_epsilon, ~410.9), so all stages meet at the
+# same epsilon number as the legacy baseline.
+legacy_parity: {target: legacy}
+eps6.7: {target: 6.7}
+eps2.42: {target: 2.4214}

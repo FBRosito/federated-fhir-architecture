@@ -1,0 +1,40 @@
+[project]
+name = "bayesian-lora"
+version = "0.1.0"
+description = "Variational LoRA (IVON) under Poisson DP-SGD with precision-weighted FedProx aggregation for federated ICD-10 coding (HERALD)"
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "ai-client",
+    "fl-server",
+    "evaluation",
+    "opacus>=1.5.4,<2.0.0",
+    "ivon-opt>=0.1.3,<0.2.0",
+    "pyyaml>=6.0.3,<7.0.0",
+    "peft==0.19.1",
+    "flwr==1.32.1",
+]
+
+[project.scripts]
+bayesian-lora-client = "bayesian_lora.client:main"
+bayesian-lora-server = "bayesian_lora.server:main"
+bayesian-lora-plan = "bayesian_lora.plan:main"
+
+[tool.uv.sources]
+ai-client = { path = "../../ai_client", editable = true }
+fl-server = { path = "../../fl_server", editable = true }
+evaluation = { path = "../../evaluation", editable = true }
+
+[[tool.uv.index]]
+name = "pytorch-cu124"
+url = "https://download.pytorch.org/whl/cu124"
+explicit = true
+
+[build-system]
+requires = ["uv_build>=0.11.2,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]
