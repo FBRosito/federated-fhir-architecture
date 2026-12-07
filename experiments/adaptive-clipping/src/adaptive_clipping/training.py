@@ -380,6 +380,7 @@ def adaptive_train_bert_one_round(
             metrics["dp_noise_multiplier"] = train_cfg.noise_multiplier
             metrics["dp_sample_rate"] = dp_sample_rate
             metrics["dp_steps_this_round"] = global_step
+            metrics["dp_n_local"] = n_total
             log.info(
                 "BERT per-layer DP: ε=%.4f | δ=%s | σ=%.2f | steps=%d",
                 epsilon,
@@ -715,6 +716,7 @@ def adaptive_train_one_round(
             metrics["dp_noise_multiplier"] = train_cfg.noise_multiplier
             metrics["dp_sample_rate"] = dp_sample_rate
             metrics["dp_steps_this_round"] = global_step
+            metrics["dp_n_local"] = n_total
             log.info(
                 "Per-layer DP: ε=%.4f | δ=%s | σ=%.2f | steps=%d",
                 epsilon,

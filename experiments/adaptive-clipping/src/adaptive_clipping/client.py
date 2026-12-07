@@ -70,6 +70,7 @@ from ai_client.fl_client import (
     _evaluate_local,
     _evaluate_summarization,
     _gpu_lock,
+    _save_client_checkpoint,
     verify_effective_learning_rate,
 )
 from ai_client.model_setup import (
@@ -396,6 +397,9 @@ class AdaptiveClippingClient(FHIRFederatedClient):
                 epsilon_cum,
                 self._dp_total_steps,
                 server_round,
+            )
+            _save_client_checkpoint(
+                self, server_round, n_local=int(metrics.get("dp_n_local", 0))
             )
 
         # Fase 0 instrumentation: write the per-round grad-norm JSONL record

@@ -55,7 +55,14 @@ import os
 from collections.abc import Callable
 
 import numpy as np
-from flwr.common import Context, FitRes, Parameters, Scalar, parameters_to_ndarrays
+from flwr.common import (
+    Context,
+    FitRes,
+    Parameters,
+    Scalar,
+    ndarrays_to_parameters,
+    parameters_to_ndarrays,
+)
 from flwr.server import ServerApp, ServerAppComponents, ServerConfig, start_server
 from flwr.server.client_proxy import ClientProxy
 from flwr.server.strategy import (
@@ -103,6 +110,27 @@ LEARNING_RATE = _env_float("FL_LEARNING_RATE", 5e-5)
 EVAL_ACCURACY = os.getenv("FL_EVAL_ACCURACY", "false").lower() == "true"
 NUM_EPOCHS = _env_int("FL_NUM_EPOCHS", 1)
 
+# Round-boundary checkpoint/resume (ai_client.checkpoint), opt-in and mirrors
+# the same env vars fl_client.py reads. No-op (default behavior unchanged)
+# for every launch that doesn't set RESUME_RUN_ID. Design: this server only ever
+# runs ONE round per process (FL_NUM_ROUNDS=1 when resuming is in play) --
+# "pause" is simply not launching the next round's server process, and
+# "resume" is loading the previous round's checkpointed parameters as this
+# round's initial_parameters. No Flower-internals surgery required.
+RESUME_RUN_ID = _env_str("RESUME_RUN_ID", "")
+RESUME_CHECKPOINT_DIR = _env_str("RESUME_CHECKPOINT_DIR", "")
+# How many rounds already completed in a prior invocation of this same run_id.
+# Flower's own server_round always starts at 1 within one start_server() call
+# -- when running one round per process (see above), this offset is what lets
+# fit_config's LR-decay schedule and the round number sent to clients reflect
+# true progress instead of resetting to 1 every invocation.
+RESUME_ROUND_OFFSET = _env_int("RESUME_ROUND_OFFSET", 0)
+# True target round count for the whole (possibly multi-invocation) run --
+# distinct from NUM_ROUNDS/FL_NUM_ROUNDS, which is how many rounds THIS
+# process runs (1, when resuming). Checkpoint metadata only; not used by the
+# resume mechanism itself.
+RESUME_TOTAL_ROUNDS = _env_int("RESUME_TOTAL_ROUNDS", 0) or NUM_ROUNDS
+
 # ── Privacy budget estimation (Gaussian Mechanism approximation) ──────────────
 
 
@@ -148,6 +176,59 @@ def _has_nan(parameters) -> bool:
     return any(not np.all(np.isfinite(a)) for a in parameters_to_ndarrays(parameters))
 
 
+def _save_server_checkpoint_if_resume_enabled(
+    server_round: int, aggregated_parameters: Parameters | None
+) -> None:
+    """Persist this round's aggregated parameters, if RESUME_RUN_ID/
+    RESUME_CHECKPOINT_DIR are set. No-op otherwise."""
+    if not (RESUME_RUN_ID and RESUME_CHECKPOINT_DIR) or aggregated_parameters is None:
+        return
+    from pathlib import Path
+
+    from ai_client.checkpoint import ServerCheckpoint, save_server_checkpoint
+
+    save_server_checkpoint(
+        Path(RESUME_CHECKPOINT_DIR),
+        ServerCheckpoint(
+            run_id=RESUME_RUN_ID,
+            round_completed=server_round,
+            num_rounds=RESUME_TOTAL_ROUNDS,
+        ),
+        parameters_to_ndarrays(aggregated_parameters),
+    )
+    log.info(
+        "Checkpointed server state: run_id=%s, round=%d", RESUME_RUN_ID, server_round
+    )
+
+
+def _load_initial_parameters_if_resuming() -> Parameters | None:
+    """Loads the previous round's checkpointed parameters as this run's
+    initial_parameters, if RESUME_RUN_ID/RESUME_CHECKPOINT_DIR are set and a
+    checkpoint exists. Returns None otherwise (Flower's default: request
+    initial parameters from the first connecting client)."""
+    if not (RESUME_RUN_ID and RESUME_CHECKPOINT_DIR):
+        return None
+    from pathlib import Path
+
+    from ai_client.checkpoint import load_server_checkpoint
+
+    result = load_server_checkpoint(Path(RESUME_CHECKPOINT_DIR), RESUME_RUN_ID)
+    if result is None:
+        log.info(
+            "Resume requested (run_id=%s) but no server checkpoint found -- "
+            "starting fresh.",
+            RESUME_RUN_ID,
+        )
+        return None
+    meta, parameters = result
+    log.info(
+        "Resuming server from checkpoint: run_id=%s, round_completed=%d.",
+        RESUME_RUN_ID,
+        meta.round_completed,
+    )
+    return ndarrays_to_parameters(parameters)
+
+
 class NaNSafeMixin:
     """Drops clients with NaN/Inf weights before delegating aggregation."""
 
@@ -175,7 +256,13 @@ class NaNSafeMixin:
         if not valid:
             log.error("Round %d: all clients have NaN — round skipped.", server_round)
             return None, {}
-        return super().aggregate_fit(server_round, valid, failures)
+        aggregated_parameters, metrics = super().aggregate_fit(
+            server_round, valid, failures
+        )
+        _save_server_checkpoint_if_resume_enabled(
+            server_round + RESUME_ROUND_OFFSET, aggregated_parameters
+        )
+        return aggregated_parameters, metrics
 
 
 class NaNSafeFedAvg(NaNSafeMixin, FedAvg):
@@ -264,9 +351,11 @@ def build_base_strategy(
         fit_metrics_aggregation_fn=fit_metrics_fn,
         evaluate_metrics_aggregation_fn=eval_metrics_fn,
         accept_failures=True,
-        # initial_parameters=None: Flower will request initial parameters
-        # from the first available client in round 0
-        initial_parameters=None,
+        # None (the default, and always the case unless RESUME_RUN_ID is set):
+        # Flower will request initial parameters from the first available
+        # client in round 0. When resuming, this is the previous round's
+        # checkpointed aggregate instead.
+        initial_parameters=_load_initial_parameters_if_resuming(),
     )
 
     if strategy_name == "fedprox":
@@ -351,18 +440,27 @@ def make_fit_config_fn(
     """
 
     def fit_config(server_round: int) -> dict[str, Scalar]:
-        """Per-round fit config: LR decays to 40% after round 2."""
+        """Per-round fit config: LR decays to 40% after round 2.
+
+        true_round adds RESUME_ROUND_OFFSET to Flower's own server_round,
+        which always restarts at 1 within a single start_server() call --
+        when resuming (one round per process, see RESUME_ROUND_OFFSET's
+        definition above), this is what makes the LR schedule and the round
+        number sent to clients reflect true progress across invocations
+        instead of resetting every time.
+        """
+        true_round = server_round + RESUME_ROUND_OFFSET
         # Base LR from FL_LEARNING_RATE; later rounds use 40% of initial value.
         # With few examples (fast-dev), set FL_LEARNING_RATE=5e-6 in docker-compose
         # or Makefile to prevent LoRA from destroying the base model's knowledge.
-        lr = LEARNING_RATE if server_round <= 2 else LEARNING_RATE * 0.4
+        lr = LEARNING_RATE if true_round <= 2 else LEARNING_RATE * 0.4
         config: dict[str, Scalar] = {
-            "server_round": server_round,
+            "server_round": true_round,
             "proximal_mu": proximal_mu,
             "learning_rate": lr,
             "num_epochs": num_epochs,
         }
-        log.debug("fit_config round %d: %s", server_round, config)
+        log.debug("fit_config round %d (raw %d): %s", true_round, server_round, config)
         return config
 
     return fit_config

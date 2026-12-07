@@ -118,6 +118,13 @@ _BERT_BENCHMARK = os.getenv("BERT_BENCHMARK", "full")
 # Used by post_eval.py for LLM-as-judge evaluation.
 _CHECKPOINT_DIR = os.getenv("FL_SAVE_CHECKPOINT", "")
 
+# Round-boundary checkpoint/resume (ai_client.checkpoint), opt-in and separate
+# from _CHECKPOINT_DIR above (which only saves final-round LoRA weights for
+# post-hoc eval, not resumable per-round accounting state). No-op for every
+# experiment that doesn't set RESUME_RUN_ID -- default behavior is unchanged.
+_RESUME_RUN_ID = os.getenv("RESUME_RUN_ID", "")
+_RESUME_CHECKPOINT_DIR = os.getenv("RESUME_CHECKPOINT_DIR", "")
+
 # TurboQuant LoRA delta compression (two-stage: Lloyd-Max + QJL residual).
 # Reduces per-round communication: Llama-3.2-1B r=16 from ~32 MB to ~8 MB at 4-bit.
 # Inner products are preserved in expectation — FedProx convergence is maintained.
@@ -539,6 +546,69 @@ def _compute_cumulative_epsilon(
         return float("inf")
 
 
+def _resume_client_state(client: "FHIRFederatedClient") -> None:
+    """Restore this silo's DP-accounting state from a checkpoint, if
+    RESUME_RUN_ID/RESUME_CHECKPOINT_DIR are set and a checkpoint exists for
+    this (run_id, partition_id). No-op otherwise -- default behavior for
+    every caller that doesn't opt in is unchanged."""
+    if not (_RESUME_RUN_ID and _RESUME_CHECKPOINT_DIR):
+        return
+    from pathlib import Path
+
+    from ai_client.checkpoint import load_client_checkpoint
+
+    ckpt = load_client_checkpoint(
+        Path(_RESUME_CHECKPOINT_DIR), _RESUME_RUN_ID, client.partition_id
+    )
+    if ckpt is None:
+        log.info(
+            "Resume requested (run_id=%s, silo=%d) but no checkpoint found -- "
+            "starting fresh.",
+            _RESUME_RUN_ID,
+            client.partition_id,
+        )
+        return
+    client._dp_total_steps = ckpt.dp_total_steps
+    client._dp_noise_multiplier = ckpt.dp_noise_multiplier
+    client._dp_sample_rate = ckpt.dp_sample_rate
+    client._dp_target_delta = ckpt.dp_target_delta
+    log.info(
+        "Resumed silo %d from checkpoint: round_completed=%d, dp_total_steps=%d "
+        "(run_id=%s).",
+        client.partition_id,
+        ckpt.round_completed,
+        ckpt.dp_total_steps,
+        _RESUME_RUN_ID,
+    )
+
+
+def _save_client_checkpoint(
+    client: "FHIRFederatedClient", server_round: int, n_local: int
+) -> None:
+    """Persist this silo's DP-accounting state after a completed round, if
+    RESUME_RUN_ID/RESUME_CHECKPOINT_DIR are set. No-op otherwise."""
+    if not (_RESUME_RUN_ID and _RESUME_CHECKPOINT_DIR):
+        return
+    from pathlib import Path
+
+    from ai_client.checkpoint import ClientCheckpoint, save_client_checkpoint
+
+    save_client_checkpoint(
+        Path(_RESUME_CHECKPOINT_DIR),
+        ClientCheckpoint(
+            run_id=_RESUME_RUN_ID,
+            partition_id=client.partition_id,
+            round_completed=server_round,
+            dp_total_steps=client._dp_total_steps,
+            dp_noise_multiplier=client._dp_noise_multiplier,
+            dp_sample_rate=client._dp_sample_rate,
+            dp_target_delta=client._dp_target_delta,
+            seed=int(os.getenv("FL_SEED", "42")),
+            n_local=n_local,
+        ),
+    )
+
+
 # ── NumPyClient ───────────────────────────────────────────────────────────────
 
 
@@ -599,6 +669,8 @@ class FHIRFederatedClient(NumPyClient):
         self._dp_noise_multiplier: float = 0.0
         self._dp_sample_rate: float = 1.0
         self._dp_target_delta: float = 1e-5
+
+        _resume_client_state(self)
 
     # ── Model lifecycle management ────────────────────────────────────────────
 
@@ -1088,6 +1160,9 @@ class FHIRFederatedClient(NumPyClient):
                 epsilon_cum,
                 self._dp_total_steps,
                 server_round,
+            )
+            _save_client_checkpoint(
+                self, server_round, n_local=int(metrics.get("dp_n_local", 0))
             )
 
         # Fase 0 instrumentation: write the per-round grad-norm JSONL record
