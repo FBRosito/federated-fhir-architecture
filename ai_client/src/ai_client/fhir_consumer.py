@@ -276,7 +276,9 @@ def get_document_references(
     Returns:
         Dict `{patient_ref: (doc_ref_id, clinical_text)}`.
         Only DocumentReferences with a decodeable text/* attachment are included.
-        When multiple documents exist for the same patient, the first takes precedence.
+        When multiple documents exist for the same patient, a progress note
+        (LOINC 11506-3, the training narrative) takes precedence over any other
+        type such as the discharge summary; otherwise the first one wins.
     """
     sess = session or httpx.Client()
     params: dict[str, Any] = {"_count": _DEFAULT_PAGE_SIZE}
@@ -294,11 +296,13 @@ def get_document_references(
     log.info("  → %d DocumentReference(s) returned", len(raw))
 
     result: dict[str, tuple[str, str]] = {}
+    progress_subjects: set[str] = set()
     for doc in raw:
         subj = doc.get("subject", {}).get("reference", "")
         if not subj:
             continue
-        if subj in result:
+        progress = _is_progress_note(doc)
+        if subj in result and (subj in progress_subjects or not progress):
             continue
 
         text = _decode_attachment(doc.get("content", []))
@@ -310,6 +314,8 @@ def get_document_references(
             continue
 
         result[subj] = (doc.get("id", ""), text)
+        if progress:
+            progress_subjects.add(subj)
 
     return result
 
@@ -327,9 +333,21 @@ _CLINICAL_KEYWORDS = re.compile(
 )
 
 
+_PROGRESS_NOTE_LOINC = "11506-3"
+_CLINICAL_CHECK_CHARS = 2048
+
+
+def _is_progress_note(doc: dict) -> bool:
+    codings = (doc.get("type") or {}).get("coding") or []
+    return any(c.get("code") == _PROGRESS_NOTE_LOINC for c in codings)
+
+
 def _is_clinical_text(text: str) -> bool:
-    """Returns True if text looks like a clinical note; False for lab/exam results."""
-    stripped = text.strip()
+    """Returns True if text looks like a clinical note; False for lab/exam results.
+
+    Only the opening of the text is inspected, so a long note is judged by the same
+    content as its short version (results sections later in a note are expected)."""
+    stripped = text[:_CLINICAL_CHECK_CHARS].strip()
     if len(stripped) < 50:
         return False
     if _LAB_PATTERNS.search(stripped):

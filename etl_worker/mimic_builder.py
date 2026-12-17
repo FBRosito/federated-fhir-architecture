@@ -855,6 +855,31 @@ def load_notes(
     return result
 
 
+_OUTCOME_RE = re.compile(
+    r"(Discharge\s+(Medications|Disposition|Diagnos[ie]s|Condition|Instructions)|Followup\s+Instructions)\s*:",
+    re.IGNORECASE,
+)
+NOTE_MODES = ("head", "cut", "full")
+
+
+def note_text(text: str, mode: str, max_chars: int) -> str:
+    """Narrative stored in the DocumentReference for a given note mode.
+
+    head: first `max_chars` characters (Chief Complaint + HPI).
+    cut:  whole note up to the first discharge-outcome section (discharge
+          medications/disposition/diagnosis/condition/instructions, followup).
+    full: whole note, outcome sections included (post-discharge coding task).
+    """
+    if mode == "head":
+        return text[:max_chars]
+    if mode == "cut":
+        m = _OUTCOME_RE.search(text)
+        return text[: m.start()] if m else text
+    if mode == "full":
+        return text
+    raise ValueError(f"unknown note mode: {mode}")
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # FHIR bundle assembly and serialization
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1039,7 +1064,16 @@ def main() -> None:
         default=2048,
         help="Number of initial note characters to use (~512 tokens). "
         "2048 chars captures Chief Complaint + HPI without reaching "
-        "Assessment/Discharge Diagnosis.",
+        "Assessment/Discharge Diagnosis. Also the window of the admission "
+        "selection filter in every --note-mode.",
+    )
+    parser.add_argument(
+        "--note-mode",
+        choices=NOTE_MODES,
+        default="head",
+        help="'head' = first --note-chars characters (default); 'cut' = whole note "
+        "up to the first discharge-outcome section; 'full' = whole note. "
+        "Admission selection is identical in all modes.",
     )
     parser.add_argument(
         "--bundles-dir",
@@ -1186,6 +1220,13 @@ def main() -> None:
             for pid in range(n_silos)
         )
         log.info("Admissions with notes selected: %d (%s)", len(base), dist_str)
+
+        if args.note_mode != "head":
+            notes = {
+                h: note_text(full_notes[h], args.note_mode, args.note_chars)
+                for h in notes
+            }
+            log.info("Note mode '%s': narrative replaced for %d admissions.", args.note_mode, len(notes))
 
         # Load medications to enrich Experiment B prompt
         final_hadm_ids: set[int] = set(base["hadm_id"].astype(int))
