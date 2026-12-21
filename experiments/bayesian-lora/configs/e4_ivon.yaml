@@ -1,0 +1,10 @@
+description: E4 — E3 + precision-weighted aggregation from h_IVON (coord_precision LoRA, class_precision head; epsilon-free)
+regimes: [legacy_parity, eps6.7, eps2.42]
+env:
+  BLORA_TRAINER: ivon
+  BLORA_SPLIT: three_way
+  BLORA_BATCH_SIZE: 64
+  BLORA_PRIOR: dp_histogram
+  BLORA_LORA_AGG: coord_precision
+  BLORA_HEAD_AGG: class_precision
+  BLORA_POSTPROCESS: 0

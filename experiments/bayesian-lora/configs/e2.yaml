@@ -1,0 +1,10 @@
+description: E2 — E1 + classifier bias from log-odds prior (dp_histogram by default; set BLORA_PRIOR=public_json + BLORA_PRIOR_PATH for a cited public table, epsilon=0)
+regimes: [legacy_parity, eps6.7, eps2.42]
+env:
+  BLORA_TRAINER: dpsgd
+  BLORA_SPLIT: three_way
+  BLORA_BATCH_SIZE: 64
+  BLORA_PRIOR: dp_histogram
+  BLORA_LORA_AGG: uniform
+  BLORA_HEAD_AGG: uniform
+  BLORA_POSTPROCESS: 0

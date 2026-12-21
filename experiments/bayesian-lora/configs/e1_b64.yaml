@@ -1,0 +1,10 @@
+description: E1 — Poisson DP-SGD, logical batch B=64, per-sample clipping, FedProx outside the clip
+regimes: [legacy_parity, eps6.7, eps2.42]
+env:
+  BLORA_TRAINER: dpsgd
+  BLORA_SPLIT: three_way
+  BLORA_BATCH_SIZE: 64
+  BLORA_PRIOR: none
+  BLORA_LORA_AGG: uniform
+  BLORA_HEAD_AGG: uniform
+  BLORA_POSTPROCESS: 0

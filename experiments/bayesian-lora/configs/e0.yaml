@@ -1,0 +1,10 @@
+description: E0 — exact reproduction of the legacy DP-SGD baseline (batch=1, sigma=0.4508, 80/20 split)
+fixed_sigma: 0.4508
+regimes: [legacy_parity]
+env:
+  BLORA_TRAINER: legacy
+  BLORA_SPLIT: legacy
+  BLORA_PRIOR: none
+  BLORA_LORA_AGG: uniform
+  BLORA_HEAD_AGG: uniform
+  BLORA_POSTPROCESS: 0

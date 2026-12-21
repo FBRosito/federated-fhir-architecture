@@ -1,0 +1,10 @@
+description: E3 — E2 + IVON (DP-VI), uniform (n_k-weighted) aggregation of the means m_k
+regimes: [legacy_parity, eps6.7, eps2.42]
+env:
+  BLORA_TRAINER: ivon
+  BLORA_SPLIT: three_way
+  BLORA_BATCH_SIZE: 64
+  BLORA_PRIOR: dp_histogram
+  BLORA_LORA_AGG: uniform
+  BLORA_HEAD_AGG: uniform
+  BLORA_POSTPROCESS: 0
