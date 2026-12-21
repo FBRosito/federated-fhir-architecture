@@ -118,6 +118,15 @@ def _icd10_chapter(code: str) -> str:
     return code[0].upper() if code else "?"
 
 
+def top_codes_any_position(
+    all_diag: pd.DataFrame, hadm_ids: set, k: int
+) -> tuple[pd.Series, set]:
+    d = all_diag[(all_diag["icd_version"] == 10) & all_diag["hadm_id"].isin(hadm_ids)]
+    d = d.drop_duplicates(["hadm_id", "icd_code"])
+    top = d["icd_code"].value_counts().head(k)
+    return top, set(d.loc[d["icd_code"].isin(top.index), "hadm_id"])
+
+
 def _dirichlet_partition(
     df: pd.DataFrame,
     n_silos: int,
@@ -323,6 +332,7 @@ def load_base_data(
     benchmark: str = "full",
     split_output: str | None = None,
     label_index_output: str | None = None,
+    label_scope: str = "principal",
 ) -> pd.DataFrame:
     """
     Loads and joins base tables: ICD-10 diagnoses, admissions, patients, and
@@ -343,6 +353,9 @@ def load_base_data(
         split_output:        Path to save train/val/test split metadata as JSON.
                              None = do not save.
         label_index_output:  Path to save the global label index (code → index) as JSON.
+        label_scope:         top50 only. "principal" ranks primary diagnoses and keeps admissions whose
+                             primary is in the top 50; "all" ranks codes at any position (one count per
+                             admission, MIMIC-IV-ICD10-50 style) and keeps admissions with any of them.
     """
     log.info("Loading primary ICD-10 diagnoses...")
     diag = pd.read_csv(
@@ -431,10 +444,21 @@ def load_base_data(
         )
 
     # ── Benchmark filter (Mullenbach 2018 methodology) ──
+    keep_hadm = None
     if benchmark in ("top50", "full"):
         code_counts = df["icd_code"].value_counts()
         if benchmark == "top50":
-            top50_series = code_counts.head(50)
+            if label_scope == "all":
+                all_diag = pd.read_csv(
+                    _gz(hosp_dir, "diagnoses_icd.csv.gz"),
+                    usecols=["hadm_id", "icd_code", "icd_version"],
+                    dtype={"icd_code": str},
+                )
+                top50_series, keep_hadm = top_codes_any_position(
+                    all_diag, set(df["hadm_id"]), 50
+                )
+            else:
+                top50_series = code_counts.head(50)
             valid_codes = set(top50_series.index)
             log.info(
                 "Benchmark top50: %d most frequent ICD-10 codes.", len(valid_codes)
@@ -464,7 +488,10 @@ def load_base_data(
                 out_li.write_text(_json.dumps(label_index, indent=2))
                 log.info("Full label index saved to: %s", out_li)
         before = len(df)
-        df = df[df["icd_code"].isin(valid_codes)].copy()
+        if keep_hadm is not None:
+            df = df[df["hadm_id"].isin(keep_hadm)].copy()
+        else:
+            df = df[df["icd_code"].isin(valid_codes)].copy()
         log.info(
             "After benchmark '%s' filter: %d → %d admissions.",
             benchmark,
@@ -855,6 +882,31 @@ def load_notes(
     return result
 
 
+_OUTCOME_RE = re.compile(
+    r"(Discharge\s+(Medications|Disposition|Diagnos[ie]s|Condition|Instructions)|Followup\s+Instructions)\s*:",
+    re.IGNORECASE,
+)
+NOTE_MODES = ("head", "cut", "full")
+
+
+def note_text(text: str, mode: str, max_chars: int) -> str:
+    """Narrative stored in the DocumentReference for a given note mode.
+
+    head: first `max_chars` characters (Chief Complaint + HPI).
+    cut:  whole note up to the first discharge-outcome section (discharge
+          medications/disposition/diagnosis/condition/instructions, followup).
+    full: whole note, outcome sections included (post-discharge coding task).
+    """
+    if mode == "head":
+        return text[:max_chars]
+    if mode == "cut":
+        m = _OUTCOME_RE.search(text)
+        return text[: m.start()] if m else text
+    if mode == "full":
+        return text
+    raise ValueError(f"unknown note mode: {mode}")
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # FHIR bundle assembly and serialization
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1039,7 +1091,16 @@ def main() -> None:
         default=2048,
         help="Number of initial note characters to use (~512 tokens). "
         "2048 chars captures Chief Complaint + HPI without reaching "
-        "Assessment/Discharge Diagnosis.",
+        "Assessment/Discharge Diagnosis. Also the window of the admission "
+        "selection filter in every --note-mode.",
+    )
+    parser.add_argument(
+        "--note-mode",
+        choices=NOTE_MODES,
+        default="head",
+        help="'head' = first --note-chars characters (default); 'cut' = whole note "
+        "up to the first discharge-outcome section; 'full' = whole note. "
+        "Admission selection is identical in all modes.",
     )
     parser.add_argument(
         "--bundles-dir",
@@ -1092,6 +1153,13 @@ def main() -> None:
         "'none' = no filter.",
     )
     parser.add_argument(
+        "--label-scope",
+        choices=["principal", "all"],
+        default="principal",
+        help="top50 only: rank primary diagnoses ('principal') or codes at any position ('all', "
+        "MIMIC-IV-ICD10-50 style).",
+    )
+    parser.add_argument(
         "--split-output",
         default=None,
         help="Path to save train/val/test temporal split metadata as JSON. "
@@ -1142,6 +1210,7 @@ def main() -> None:
         benchmark=args.benchmark,
         split_output=args.split_output,
         label_index_output=args.label_index_output,
+        label_scope=args.label_scope,
     )
 
     # ── 2. Real notes (primary mode) ──
@@ -1186,6 +1255,17 @@ def main() -> None:
             for pid in range(n_silos)
         )
         log.info("Admissions with notes selected: %d (%s)", len(base), dist_str)
+
+        if args.note_mode != "head":
+            notes = {
+                h: note_text(full_notes[h], args.note_mode, args.note_chars)
+                for h in notes
+            }
+            log.info(
+                "Note mode '%s': narrative replaced for %d admissions.",
+                args.note_mode,
+                len(notes),
+            )
 
         # Load medications to enrich Experiment B prompt
         final_hadm_ids: set[int] = set(base["hadm_id"].astype(int))
