@@ -118,7 +118,9 @@ def _icd10_chapter(code: str) -> str:
     return code[0].upper() if code else "?"
 
 
-def top_codes_any_position(all_diag: pd.DataFrame, hadm_ids: set, k: int) -> tuple[pd.Series, set]:
+def top_codes_any_position(
+    all_diag: pd.DataFrame, hadm_ids: set, k: int
+) -> tuple[pd.Series, set]:
     d = all_diag[(all_diag["icd_version"] == 10) & all_diag["hadm_id"].isin(hadm_ids)]
     d = d.drop_duplicates(["hadm_id", "icd_code"])
     top = d["icd_code"].value_counts().head(k)
@@ -452,7 +454,9 @@ def load_base_data(
                     usecols=["hadm_id", "icd_code", "icd_version"],
                     dtype={"icd_code": str},
                 )
-                top50_series, keep_hadm = top_codes_any_position(all_diag, set(df["hadm_id"]), 50)
+                top50_series, keep_hadm = top_codes_any_position(
+                    all_diag, set(df["hadm_id"]), 50
+                )
             else:
                 top50_series = code_counts.head(50)
             valid_codes = set(top50_series.index)
@@ -1257,7 +1261,11 @@ def main() -> None:
                 h: note_text(full_notes[h], args.note_mode, args.note_chars)
                 for h in notes
             }
-            log.info("Note mode '%s': narrative replaced for %d admissions.", args.note_mode, len(notes))
+            log.info(
+                "Note mode '%s': narrative replaced for %d admissions.",
+                args.note_mode,
+                len(notes),
+            )
 
         # Load medications to enrich Experiment B prompt
         final_hadm_ids: set[int] = set(base["hadm_id"].astype(int))

@@ -1,7 +1,8 @@
 import pytest
 
 NOTE = (
-    "Chief Complaint:\nchest pain\nHistory of Present Illness:\n" + "x" * 3000
+    "Chief Complaint:\nchest pain\nHistory of Present Illness:\n"
+    + "x" * 3000
     + "\nBrief Hospital Course:\nstable\nDischarge Medications:\naspirin\n"
     "Discharge Diagnosis:\nNSTEMI\nDischarge Instructions:\nrest\n"
 )
@@ -21,7 +22,9 @@ class TestNoteText:
         text = "HPI: cough\nDISCHARGE DIAGNOSES: pneumonia"
         assert mimic_builder.note_text(text, "cut", 10) == "HPI: cough\n"
 
-    def test_should_keep_whole_note_without_outcome_section_in_cut_mode(self, mimic_builder):
+    def test_should_keep_whole_note_without_outcome_section_in_cut_mode(
+        self, mimic_builder
+    ):
         text = "HPI: cough\nBrief Hospital Course: improved"
         assert mimic_builder.note_text(text, "cut", 10) == text
 
@@ -33,7 +36,9 @@ class TestNoteText:
         assert "NSTEMI" in mimic_builder.note_text(NOTE, "full", 2048)
 
     def test_should_make_head_a_prefix_of_full(self, mimic_builder):
-        assert mimic_builder.note_text(NOTE, "full", 2048).startswith(mimic_builder.note_text(NOTE, "head", 2048))
+        assert mimic_builder.note_text(NOTE, "full", 2048).startswith(
+            mimic_builder.note_text(NOTE, "head", 2048)
+        )
 
     def test_should_reject_unknown_mode(self, mimic_builder):
         with pytest.raises(ValueError):
